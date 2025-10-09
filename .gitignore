@@ -1,0 +1,78 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+
+# Environment files
+.env
+.env.local
+*.env
+
+# OS-specific files
+.DS_Store
+Thumbs.db
+
+# Python virtual environment and dependencies
+*.egg-info/
+*.egg
+.eggs/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Logs and temp files
+*.log
+*.tmp
+*.bak
+
+# Database and instance files
+*.db
+instance/
+air_quality.db
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+# Data files (optional — if large or private)
+data/*.csv
+!data/README.md  # keep dataset description if available
+
+# Trained model files
+trained_models/
+*.h5
+*.pkl
+*.joblib
+*.sav
+
+# Forecasting and cache directories
+forecasting_models/__pycache__/
+data_processing/__pycache__/
+database/__pycache__/
+web_dashboard/__pycache__/
+
+# VS Code settings
+.vscode/
+.settings/
+
+# Build / dist
+build/
+dist/
+*.spec
+
+# Backup files
+*.bak
+*.old
+*.swp
+*.swo
+
+# Coverage and testing
+.coverage
+htmlcov/
+.tox/
+.pytest_cache/
+
+# Reports and documentation builds
+docs/_build/
