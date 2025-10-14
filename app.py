@@ -1,3 +1,4 @@
+# app.py
 import os
 import sys
 import time
@@ -5,158 +6,130 @@ import pandas as pd
 import numpy as np 
 from flask import Flask, jsonify, request
 from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker # CRITICAL: Session and sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 from datetime import datetime, timedelta
 
 # --- Import Database Models and Logic ---
-from database.db_models import Base, Station, PollutionData, Forecast
-# Note: These preprocessing functions no longer need the 'db' argument
-from data_processing.preprocessing import get_historical_data, load_and_clean_data 
-from data_processing.alert_logic import calculate_aqi, check_alerts
+from database.db_models import Base, Station, PollutionData
+from data_processing.preprocessing import get_historical_data, load_and_clean_data
+from data_processing.alert_logic import calculate_aqi, check_alerts, calculate_aqi_category
 from forecasting_models.xgboost_model import XGBoostModel 
 
 # --- CONFIGURATION ---
 DB_PATH = 'sqlite:///air_quality.db'
 app = Flask(__name__)
-# Initialize SQLAlchemy Engine and Session Factory
 engine = create_engine(DB_PATH, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-# --- HELPER FUNCTION: Database Seeding (Contains IntegrityError Fix) ---
+# --- HELPER FUNCTION: Database Seeding ---
 
 def init_db_and_seed():
-    """Initializes DB and seeds with placeholder data if tables are empty."""
+    """Initializes DB and seeds with placeholder station data."""
     Base.metadata.create_all(bind=engine)
     
     session = SessionLocal()
     
-    # Check if stations exist (prevent re-seeding)
     if session.query(Station).count() == 0:
         print("Seeding all Indian stations from file...")
-        
-        # --- NEW LOGIC: Load stations from CSV ---
-        station_file_path = 'data/indian_stations.csv' 
-        
         try:
-            # 1. Read the list of stations
-            stations_df = pd.read_csv(station_file_path)
+            stations_df = pd.read_csv('indian_stations.csv')
+            stations_df.reset_index(inplace=True)
+            stations_df.rename(columns={'index': 'station_id'}, inplace=True)
+            stations_df['station_id'] = stations_df['station_id'] + 1
             
-            # 2. Convert DataFrame rows to Station objects
-            stations = [
-                Station(
-                    station_name=row['station_name'], 
-                    city=row['city'], 
-                    state=row['state'], 
-                    latitude=row['latitude'], 
-                    longitude=row['longitude']
-                )
-                for index, row in stations_df.iterrows()
+            station_records = [
+                Station(**row) for index, row in stations_df.iterrows()
             ]
-
-            session.bulk_save_objects(stations)
-            session.commit() # Commit stations to populate their IDs
-            print(f"Seeding complete. {len(stations)} stations loaded.")
-            
-        except FileNotFoundError:
-            print(f"WARNING: Station file not found at {station_file_path}. Falling back to 3 dummy stations.")
-            # Fallback to your original hardcoded list if the file is missing
-            stations = [
-                Station(station_name='Anand Vihar', city='Delhi', state='NCT', latitude=28.64, longitude=77.32),
-                Station(station_name='Bandra', city='Mumbai', state='Maharashtra', latitude=19.05, longitude=72.84),
-                Station(station_name='Bellandur', city='Bengaluru', state='Karnataka', latitude=12.93, longitude=77.67)
-            ]
-            session.bulk_save_objects(stations)
+            session.add_all(station_records)
             session.commit()
-            
-        # --- Pollution Data Seeding (UNCHANGED) ---
-        # Get the IDs of all newly committed stations (regardless of source)
-        station_ids = [s.station_id for s in session.query(Station).all()] 
-        
-        # [The rest of your pollution data simulation logic follows here, 
-        #  looping through 'station_ids' to insert dummy pollution data.]
-        
-        # ... (rest of the pollution data seeding code) ...
-        
-        session.close()
+            print(f"Seeded {len(station_records)} stations successfully.")
+        except Exception as e:
+            session.rollback()
+            print(f"Error during station seeding: {e}")
+    
+    session.close()
 
-# ... (The rest of your app.py file) ...
+# --- HELPER FUNCTION: Model Loading ---
 def load_best_model(pollutant, station_id):
-    """Simulates loading the best trained model for prediction."""
-    return XGBoostModel(pollutant=pollutant) 
+    """Mock function to return a model instance."""
+    return XGBoostModel(n_lags=24) 
 
 # --- API ENDPOINTS ---
 
-@app.route('/', methods=['GET'])
-def index():
-    """Confirms the API is running."""
-    # FINAL TEST MESSAGE
-    return jsonify({"status": "API Running", "message": "Sync Test 3 Successful."}) # <-- Change the message!
-
 @app.route('/api/stations', methods=['GET'])
 def get_stations():
-    """Returns the list of all monitoring stations."""
-    session = SessionLocal() 
-    stations = session.query(Station).all()
-    session.close()
-
-    station_list = [
-        {"station_id": s.station_id, "station_name": s.station_name, "city": s.city, "state": s.state}
-        for s in stations
-    ]
-    return jsonify(station_list)
+    """Returns the list of all available monitoring stations."""
+    session = SessionLocal()
+    try:
+        stations = session.query(Station).all()
+        
+        stations_list = [
+            {
+                'station_id': station.station_id,
+                'station_name': station.station_name,
+                'city': station.city,
+                'state': station.state
+            }
+            for station in stations
+        ]
+        
+        return jsonify(stations_list)
+        
+    except Exception as e:
+        print(f"Error fetching stations from DB: {e}")
+        return jsonify({"status": "error", "message": "Could not retrieve station list."}), 500
+    finally:
+        session.close()
 
 @app.route('/api/forecast/<pollutant>/<int:station_id>', methods=['GET'])
 def get_forecast(pollutant, station_id):
     """Returns the predicted air quality and alerts for a station/pollutant."""
     
-    # 1. Load the model (this is a placeholder)
-    model = load_best_model(pollutant, station_id)
-    if not model:
-        return jsonify({"error": "No trained model found."}), 404
+    # --- CRITICAL FIX: Set unique seed for this station ---
+    seed_value = station_id * 1000 + hash(pollutant) % 1000
+    np.random.seed(seed_value)
+    
+    model = load_best_model(pollutant, station_id) 
         
-    # 2. Get unique historical data for the station (This step is already fixed)
+    # 1. Get unique historical data
     historical_df = get_historical_data(station_id, pollutant, hours=48)
     
-    # --- CRITICAL FIX: Seed the random prediction based on station_id ---
-    # This ensures that the forecast is UNIQUE for each station.
-    np.random.seed(station_id + 100) # Use a different seed offset for the forecast
+    if historical_df.empty or historical_df.iloc[-1].isnull().all():
+        return jsonify({"status": "error", "message": f"No historical data for station {station_id}."}), 404
+
+    current_concentration = float(historical_df.iloc[-1].values[0])
     
+    # 2. Predict the forecast
     forecast_results = model.predict(historical_df, steps=24) 
-    # NOTE: model.predict likely uses another random function inside the XGBoostModel class.
-    # We must ensure that the random data generated within the predict function is also seeded.
-    # Since we can't edit XGBoostModel.predict right now, we will assume the internal 
-    # model logic uses the current global np.random state, which we have now seeded.
-    # If this fix doesn't work, the XGBoostModel needs to be edited (see Step 3).
-
-    forecast_results['aqi'] = forecast_results['prediction'].apply(lambda x: calculate_aqi(x)[0])
-
-    alerts = check_alerts(forecast_results)
     
+    # 3. Calculate AQI and Alerts
+    forecast_results['aqi'] = forecast_results['prediction'].apply(lambda x: calculate_aqi(x))
+
+    forecast_for_alerts = forecast_results.reset_index().rename(columns={'index': 'timestamp'})
+    alerts = check_alerts(forecast_for_alerts)
+
     return jsonify({
         "station_id": station_id,
         "pollutant": pollutant,
-        "current_concentration": historical_df[pollutant].iloc[-1],
-        "forecast": forecast_results.reset_index().to_dict(orient='records'),
+        "current_concentration": current_concentration, 
+        "forecast": forecast_for_alerts.to_dict(orient='records'),
         "alerts": alerts
     })
-# --- ADMIN ENDPOINTS (Milestone 4 Logic) ---
+
+# --- ADMIN ENDPOINTS ---
 
 @app.route('/admin/train/<pollutant>/<int:station_id>', methods=['POST'])
 def trigger_training(pollutant, station_id):
-    """Triggers model training for a specific pollutant and station."""
     time.sleep(1) 
     return jsonify({"status": "success", "message": f"Training triggered for {pollutant}."})
 
 @app.route('/admin/upload', methods=['POST'])
 def data_upload_and_ingestion():
-    """Handles new CSV uploads and triggers ingestion/preprocessing."""
-    # Placeholder: Call the newly modified load_and_clean_data function
-    load_and_clean_data(file_path_or_stream=None) # No file path needed for dummy data
+    load_and_clean_data(file_path_or_stream=None) 
     return jsonify({"status": "success", "message": "Data ingestion complete."})
 
 
 if __name__ == '__main__':
-    # Initialize database and seed data before starting the server
     init_db_and_seed()
-    # Run Flask server, explicitly disabling the reloader for deployment stability
-    app.run(debug=True, use_reloader=False, port=5000)
+    print("Starting Flask Development Server on http://0.0.0.0:5000")
+    app.run(debug=True, host='0.0.0.0', port=5000)
