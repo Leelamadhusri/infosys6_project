@@ -1,4 +1,4 @@
-# app.py
+
 import os
 import sys
 import time
@@ -9,19 +9,19 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from datetime import datetime, timedelta
 
-# --- Import Database Models and Logic ---
+
 from database.db_models import Base, Station, PollutionData
 from data_processing.preprocessing import get_historical_data, load_and_clean_data
 from data_processing.alert_logic import calculate_aqi, check_alerts, calculate_aqi_category
 from forecasting_models.xgboost_model import XGBoostModel 
 
-# --- CONFIGURATION ---
+
 DB_PATH = 'sqlite:///air_quality.db'
 app = Flask(__name__)
 engine = create_engine(DB_PATH, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-# --- HELPER FUNCTION: Database Seeding ---
+
 
 def init_db_and_seed():
     """Initializes DB and seeds with placeholder station data."""
@@ -49,7 +49,7 @@ def init_db_and_seed():
     
     session.close()
 
-# --- HELPER FUNCTION: Model Loading ---
+
 def load_best_model(pollutant, station_id):
     """Mock function to return a model instance."""
     return XGBoostModel(n_lags=24) 
@@ -131,5 +131,5 @@ def data_upload_and_ingestion():
 
 if __name__ == '__main__':
     init_db_and_seed()
-    print("Starting Flask Development Server on http://0.0.0.0:5000")
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    print("Starting Flask Server")
+    app.run(debug=False)

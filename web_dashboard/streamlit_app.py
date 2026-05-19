@@ -5,31 +5,51 @@ import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime, timedelta
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 # --- API Configuration ---
 API_URL = "http://127.0.0.1:5000"
+
+# Create a requests Session with retries and backoff to reduce transient
+# ConnectionResetError failures when the Flask server is busy/restarting.
+session = requests.Session()
+retries = Retry(total=3, backoff_factor=0.5, status_forcelist=[429, 500, 502, 503, 504])
+adapter = HTTPAdapter(max_retries=retries)
+session.mount("http://", adapter)
+session.mount("https://", adapter)
 
 # --- Function to fetch Indian Station Data ---
 @st.cache_data(ttl=3600)
 def get_station_data():
     """Fetches the list of Indian stations from the Flask API."""
     try:
-        response = requests.get(f"{API_URL}/api/stations")
+        response = session.get(f"{API_URL}/api/stations", timeout=10)
         response.raise_for_status()
         return response.json()
     except requests.exceptions.RequestException as e:
-        st.error(f"Error fetching stations from API: {e}. Ensure the Flask server is running.")
+        st.error(f"Error fetching stations from API: {e}. Ensure the Flask server is running and reachable.")
         return []
 
 # --- Function to fetch forecast from Flask API ---
 def get_forecast_from_api(station_id, pollutant):
-    """Fetches forecast data from Flask API for a specific station and pollutant."""
+    """Fetches forecast data from Flask API for a specific station and pollutant.
+
+    Uses a session with retries and a timeout to avoid abrupt connection resets
+    from transient server issues. Returns parsed JSON or None on failure.
+    """
     try:
-        response = requests.get(f"{API_URL}/api/forecast/{pollutant}/{station_id}")
+        response = session.get(f"{API_URL}/api/forecast/{pollutant}/{station_id}", timeout=15)
         response.raise_for_status()
-        data = response.json()
-        return data
+        return response.json()
+    except requests.exceptions.Timeout:
+        st.error("Timeout when contacting API. Try again or increase the timeout.")
+        return None
+    except requests.exceptions.ConnectionError as e:
+        st.error(f"Connection error when contacting API: {e}. Is the Flask server running?")
+        return None
     except requests.exceptions.RequestException as e:
+        # Catch-all for HTTP errors and others
         st.error(f"Error fetching forecast: {e}")
         return None
 
